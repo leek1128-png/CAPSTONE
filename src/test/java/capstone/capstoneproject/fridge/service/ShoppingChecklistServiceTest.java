@@ -123,6 +123,35 @@ class ShoppingChecklistServiceTest {
     }
 
     @Test
+    void deletesUnregisteredItemFromOwnedChecklist() {
+        ShoppingChecklist checklist = new ShoppingChecklist(member);
+        setId(checklist, 7L);
+        var item = new capstone.capstoneproject.fridge.entity.ShoppingChecklistItem(
+                carrot, "당근", BigDecimal.ONE, IngredientUnit.PIECE
+        );
+        checklist.addItem(item);
+        setId(item, 8L);
+        when(checklistRepository.findAllByMemberAndStatus(member, ShoppingChecklistStatus.ACTIVE))
+                .thenReturn(List.of(checklist));
+
+        service.deleteItem(1L, 7L, 8L);
+
+        assertThat(checklist.getItems()).isEmpty();
+        verify(checklistRepository).delete(checklist);
+    }
+
+    @Test
+    void clearsAllActiveChecklistsForMember() {
+        ShoppingChecklist checklist = new ShoppingChecklist(member);
+        when(checklistRepository.findAllByMemberAndStatus(member, ShoppingChecklistStatus.ACTIVE))
+                .thenReturn(List.of(checklist));
+
+        service.clearActive(1L);
+
+        verify(checklistRepository).deleteAll(List.of(checklist));
+    }
+
+    @Test
     void skipsPurchasedItemWithoutMappedIngredient() {
         ShoppingChecklist checklist = new ShoppingChecklist(member);
         setId(checklist, 7L);

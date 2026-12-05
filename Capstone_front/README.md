@@ -45,14 +45,21 @@ EXPO_PUBLIC_API_URL=http://192.168.0.12:8080
 |---|---|---|
 | 재료 (메인 / 전체 보기 / 추가 / 삭제) | ✅ 서버 연동 | `GET·POST /api/fridge/items`, `DELETE /api/fridge/items/{id}` |
 | AI 셰프 (레시피 카드·인원·알레르기 반영) | ✅ 서버 연동 | `POST /api/ai/chat` (백엔드 `.env`에 `GEMINI_API_KEY` 필요) |
+| 로그인·회원가입 | ✅ 서버 연동 | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` |
+| 장보기 체크리스트 | ✅ 서버 연동 | `GET·POST·DELETE /api/shopping-checklists`, `PATCH /api/shopping-checklists/{id}/items/{itemId}`, `DELETE /api/shopping-checklists/{id}/items/{itemId}`, `POST /api/shopping-checklists/{id}/register` |
+| 레시피 목록·작성·수정·삭제·댓글 | ✅ 서버 연동 | `/api/recipes` 및 `/api/recipes/{id}/comments` |
+| 레시피 사진 | ✅ 선택 기능 | `POST /api/recipes/images` (사진 없이도 레시피 등록 가능) |
 | 설정 › 데이터 초기화 / 로그아웃 | ✅ 동작 | 초기화 = 서버의 냉장고 재료 전체 삭제 |
-| 로그인·회원가입, 레시피, 성분 분석, 프로필 | ⏳ 앱 안에서만 동작 | 서버 API 아직 없음 |
+| 성분 분석·프로필 설정 | ⚠️ 일부 화면만 동작 | 알레르기 선택은 AI 셰프 프롬프트에 반영, 프로필 편집은 아직 API 미연동 |
 
 ### 지금 서버 기준으로 알아둘 점
 - **재료는 서버 재료 목록에 있는 이름만 넣을 수 있어요.** 현재 `당근, 돼지고기, 우유, 사과` 4개.
   백엔드 `src/main/resources/data/ingredients.yaml`에 재료가 추가되면 `src/constants/fridge.ts`의 `KNOWN_INGREDIENTS`에도 추가해 주세요 (추가 화면의 빠른 선택 버튼).
 - 보관 방법(냉장/냉동/실온)과 재료 아이콘 직접 선택은 **서버에 저장할 곳이 없어서** 뺐어요. 아이콘은 재료 이름으로 자동 표시돼요.
-- 로그인 기능이 생기기 전까지 모든 요청은 개발용 회원(`X-Member-Id: 1`)으로 보내요.
+- 자동 로그인을 켜면 모바일은 Expo SecureStore에 토큰을 저장하고, 웹은 브라우저 저장소를 사용해요. 끄면 앱을 닫을 때 로그인 정보가 저장되지 않아요.
+- 장보기 목록의 재료명은 자유롭게 입력할 수 있지만, 냉장고 등록은 서버 재료 목록에 있는 재료만 가능해요. 목록에 없는 구매 항목은 등록 결과에서 건너뜁니다.
+- 진행 중인 목록 초기화는 장보기 목록만 삭제하고, 냉장고에 이미 등록한 재료는 유지합니다.
+- 레시피 사진은 JPEG, PNG, WebP 형식의 10MB 이하 파일을 지원해요. 사진 업로드에는 백엔드의 S3 설정과 AWS 자격 증명이 필요해요. 사진 없이도 레시피를 등록할 수 있습니다.
 
 ## AI 셰프 동작 방식
 

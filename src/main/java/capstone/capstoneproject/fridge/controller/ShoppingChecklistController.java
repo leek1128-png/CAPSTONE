@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +42,14 @@ public class ShoppingChecklistController {
         return service.findActive(memberId);
     }
 
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearActive(
+            @RequestHeader(value = "X-Member-Id", defaultValue = "1") Long memberId
+    ) {
+        service.clearActive(memberId);
+    }
+
     @GetMapping("/{checklistId}")
     public ShoppingDtos.ChecklistResponse findOne(
             @RequestHeader(value = "X-Member-Id", defaultValue = "1") Long memberId,
@@ -57,6 +66,16 @@ public class ShoppingChecklistController {
             @Valid @RequestBody ShoppingDtos.PurchasedRequest request
     ) {
         return service.setPurchased(memberId, checklistId, itemId, request);
+    }
+
+    @DeleteMapping("/{checklistId}/items/{itemId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteItem(
+            @RequestHeader(value = "X-Member-Id", defaultValue = "1") Long memberId,
+            @PathVariable Long checklistId,
+            @PathVariable Long itemId
+    ) {
+        service.deleteItem(memberId, checklistId, itemId);
     }
 
     @PostMapping("/{checklistId}/register")

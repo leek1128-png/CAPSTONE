@@ -64,6 +64,27 @@ public class ShoppingChecklistService {
                 .toList();
     }
 
+    @Transactional
+    public void clearActive(Long memberId) {
+        Member member = findMember(memberId);
+        checklistRepository.deleteAll(
+                checklistRepository.findAllByMemberAndStatus(member, ShoppingChecklistStatus.ACTIVE)
+        );
+    }
+
+    @Transactional
+    public void deleteItem(Long memberId, Long checklistId, Long itemId) {
+        ShoppingChecklist checklist = findOwned(memberId, checklistId);
+        ShoppingChecklistItem item = findItem(checklist, itemId);
+        if (item.isRegistered()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "냉장고에 등록된 재료는 체크리스트에서 삭제할 수 없습니다.");
+        }
+        checklist.removeItem(item);
+        if (checklist.getItems().isEmpty()) {
+            checklistRepository.delete(checklist);
+        }
+    }
+
     public ShoppingDtos.ChecklistResponse findOne(Long memberId, Long checklistId) {
         return toResponse(findOwned(memberId, checklistId));
     }

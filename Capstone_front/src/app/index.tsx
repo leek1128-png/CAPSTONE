@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import AiChefScreen from "../screens/AiChefScreen";
 import AllIngredientsScreen from "../screens/AllIngredientsScreen";
@@ -8,15 +8,19 @@ import LaunchScreen from "../screens/LaunchScreen";
 import MainFridgeScreen from "../screens/MainFridgeScreen";
 import NutrientScreen from "../screens/NutrientScreen";
 import RecipeScreen from "../screens/RecipeScreen";
+import ShoppingChecklistScreen from "../screens/ShoppingChecklistScreen";
 import SettingsScreen from "../screens/SettingsScreen";
-import { addIngredient, deleteIngredient, fetchIngredients, getErrorMessage } from "../services/api";
+import { addIngredient, deleteIngredient, fetchIngredients, getErrorMessage, logout, Member, restoreSession } from "../services/api";
 import { Ingredient, NewIngredientInput } from "../types";
 
-const NAV_ITEMS = ["재료", "레시피", "성분", "AI 셰프", "설정"];
+const NAV_ITEMS = ["재료", "장보기", "레시피", "성분", "AI 셰프", "설정"];
 
 export default function HomeScreen() {
   // 앱 흐름 단계 상태 ("launch" -> "auth" -> "main")
   const [step, setStep] = useState<"launch" | "auth" | "main">("launch");
+  const [member, setMember] = useState<Member | null>(null);
+  const [sessionChecking, setSessionChecking] = useState(true);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // 하단 탭 및 서브 화면 상태
   const [activeNav, setActiveNav] = useState("재료");
@@ -33,6 +37,27 @@ export default function HomeScreen() {
     setAllergies((prev) => (prev.includes(allergy) ? prev.filter((a) => a !== allergy) : [...prev, allergy]));
   };
 
+  useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((storedMember) => {
+        if (active && storedMember) {
+          setMember(storedMember);
+          setStep("main");
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setAuthNotice(`저장된 로그인을 확인하지 못했어요. 다시 로그인해 주세요. ${getErrorMessage(error)}`);
+          setStep("auth");
+        }
+      })
+      .finally(() => {
+        if (active) setSessionChecking(false);
+      });
+    return () => { active = false; };
+  }, []);
+
   const loadIngredients = async () => {
     setLoading(true);
     try {
@@ -46,7 +71,9 @@ export default function HomeScreen() {
   };
 
   // 로그인에 성공하면 메인 화면으로 가면서 서버에서 재료를 불러온다
-  const handleLoginSuccess = () => {
+  const handleLoginSuccess = (signedInMember: Member) => {
+    setMember(signedInMember);
+    setAuthNotice(null);
     setStep("main");
     loadIngredients();
   };
@@ -79,12 +106,24 @@ export default function HomeScreen() {
   };
 
   const handleLogout = () => {
+    void logout().catch((error) => {
+      Alert.alert("로그아웃", `서버 로그아웃 처리에 실패했어요. ${getErrorMessage(error)}`);
+    });
     setIngredients([]);
     setLoadError(null);
+    setMember(null);
     setShowAll(false);
     setActiveNav("재료");
     setStep("auth");
   };
+
+  if (sessionChecking) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ActivityIndicator color="#3a846b" />
+      </SafeAreaView>
+    );
+  }
 
   // 1단계: 시작 화면 상태인 경우
   if (step === "launch") {
@@ -99,7 +138,7 @@ export default function HomeScreen() {
   if (step === "auth") {
     return (
       <SafeAreaView style={styles.container}>
-        <AuthScreen onLoginSuccess={handleLoginSuccess} />
+        <AuthScreen onLoginSuccess={handleLoginSuccess} initialNotice={authNotice} />
       </SafeAreaView>
     );
   }
@@ -115,8 +154,17 @@ export default function HomeScreen() {
         />
       ) : activeNav === "AI 셰프" ? (
         <AiChefScreen ingredients={ingredients} allergies={allergies} onBack={() => setActiveNav("재료")} />
+      ) : activeNav === "장보기" ? (
+        <ShoppingChecklistScreen
+          onBack={() => setActiveNav("재료")}
+          onRefreshIngredients={loadIngredients}
+        />
       ) : activeNav === "레시피" ? (
-        <RecipeScreen ingredients={ingredients} onBack={() => setActiveNav("재료")} />
+        <RecipeScreen
+          ingredients={ingredients}
+          memberId={member?.id ?? 0}
+          onBack={() => setActiveNav("재료")}
+        />
       ) : activeNav === "성분" ? (
         <NutrientScreen
           ingredients={ingredients}
@@ -132,11 +180,6 @@ export default function HomeScreen() {
           onResetData={handleResetData}
           onLogout={handleLogout}
         />
-      ) : activeNav === "장보기" ? (
-        <View style={styles.placeholderContainer}>
-          <Text style={styles.placeholderTitle}>🛒 장보기 목록</Text>
-          <Text style={styles.placeholderSub}>부족한 식재료를 장보기 목록에 추가해 보세요!</Text>
-        </View>
       ) : (
         <MainFridgeScreen
           ingredients={ingredients}
@@ -176,7 +219,4 @@ const styles = StyleSheet.create({
   navItem: { padding: 10 },
   navText: { fontSize: 13, color: "#888" },
   navTextActive: { color: "#2B4C3F", fontWeight: "bold" },
-  placeholderContainer: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20 },
-  placeholderTitle: { fontSize: 20, fontWeight: "bold", color: "#333", marginBottom: 8 },
-  placeholderSub: { fontSize: 14, color: "#666", textAlign: "center" },
 });

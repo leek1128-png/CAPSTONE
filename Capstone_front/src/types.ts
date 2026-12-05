@@ -79,13 +79,17 @@ export type Recipe = {
   id: number;
   title: string;
   description: string;
-  image: string;
+  image: string | null;
   time: string;
   calories: string;
   likes: number;
   tags: string[];
   steps: string[];
-  comments: Array<{ id: number; author: string; text: string }>;
+  comments?: { id: number; author?: string; authorNickname?: string; text: string }[];
+  authorId?: number;
+  authorNickname?: string;
+  commentCount?: number;
+  createdAt?: string;
   source?: "curated" | "user" | "ai";
 };
 

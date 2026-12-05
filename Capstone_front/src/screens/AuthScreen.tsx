@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+    ActivityIndicator,
     ScrollView,
     StyleSheet,
     Switch,
@@ -8,31 +9,55 @@ import {
     TouchableOpacity,
     View
 } from "react-native";
+import { getErrorMessage, login, Member, signup } from "../services/api";
 
 interface Props {
-  onLoginSuccess: () => void;
+  onLoginSuccess: (member: Member) => void;
+  initialNotice?: string | null;
 }
 
-export default function AuthScreen({ onLoginSuccess }: Props) {
+export default function AuthScreen({ onLoginSuccess, initialNotice = null }: Props) {
   const [isLogin, setIsLogin] = useState<boolean>(true);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
   const [name, setName] = useState<string>("");
   const [autoLogin, setAutoLogin] = useState<boolean>(true);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialNotice);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = () => {
-    if (!email || !password) {
-      setNotice("이메일과 비밀번호를 모두 입력해 주세요.");
+  const handleSubmit = async () => {
+    const normalizedEmail = email.trim();
+    const normalizedName = name.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setNotice("올바른 이메일 주소를 입력해 주세요.");
+      return;
+    }
+    if (!password.trim() || (!isLogin && (password.length < 6 || password.length > 100))) {
+      setNotice(isLogin ? "비밀번호를 입력해 주세요." : "비밀번호는 6자 이상 100자 이하로 입력해 주세요.");
+      return;
+    }
+    if (!isLogin && (!normalizedName || normalizedName.length > 50)) {
+      setNotice("닉네임은 1자 이상 50자 이하로 입력해 주세요.");
       return;
     }
     if (!isLogin && password !== confirmPassword) {
       setNotice("비밀번호가 일치하지 않습니다.");
       return;
     }
-    // 성공 시 앱 진입
-    onLoginSuccess();
+
+    setSubmitting(true);
+    setNotice(null);
+    try {
+      const member = isLogin
+        ? await login({ email: normalizedEmail, password }, autoLogin)
+        : await signup({ email: normalizedEmail, password, nickname: normalizedName }, autoLogin);
+      onLoginSuccess(member);
+    } catch (error) {
+      setNotice(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -50,10 +75,10 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
       <View style={styles.card}>
         {!isLogin && (
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>이름</Text>
+            <Text style={styles.label}>닉네임</Text>
             <TextInput 
               style={styles.input} 
-              placeholder="이름을 입력해 주세요" 
+              placeholder="닉네임을 입력해 주세요" 
               placeholderTextColor="#9aa6a1"
               value={name}
               onChangeText={setName}
@@ -70,7 +95,7 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
             keyboardType="email-address"
             autoCapitalize="none"
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(value) => { setEmail(value); setNotice(null); }}
           />
         </View>
 
@@ -82,7 +107,7 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
             placeholderTextColor="#9aa6a1"
             secureTextEntry
             value={password}
-            onChangeText={setPassword}
+            onChangeText={(value) => { setPassword(value); setNotice(null); }}
           />
         </View>
 
@@ -95,7 +120,7 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
               placeholderTextColor="#9aa6a1"
               secureTextEntry
               value={confirmPassword}
-              onChangeText={setConfirmPassword}
+              onChangeText={(value) => { setConfirmPassword(value); setNotice(null); }}
             />
           </View>
         )}
@@ -114,8 +139,10 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
 
         {notice && <Text style={styles.noticeText}>{notice}</Text>}
 
-        <TouchableOpacity style={styles.submitBtn} activeOpacity={0.85} onPress={handleSubmit}>
-          <Text style={styles.submitBtnText}>{isLogin ? "로그인 완료" : "가입 완료"}</Text>
+        <TouchableOpacity style={styles.submitBtn} activeOpacity={0.85} onPress={handleSubmit} disabled={submitting}>
+          {submitting
+            ? <ActivityIndicator color="#ffffff" />
+            : <Text style={styles.submitBtnText}>{isLogin ? "로그인" : "가입 완료"}</Text>}
         </TouchableOpacity>
       </View>
 

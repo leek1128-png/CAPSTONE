@@ -55,6 +55,11 @@ public class ShoppingChecklist {
         item.setChecklist(this);
     }
 
+    public void removeItem(ShoppingChecklistItem item) {
+        items.remove(item);
+        item.setChecklist(null);
+    }
+
     public void complete() {
         status = ShoppingChecklistStatus.COMPLETED;
     }

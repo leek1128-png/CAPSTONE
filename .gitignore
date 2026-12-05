@@ -50,3 +50,8 @@ application-local.yml
 ### Operating system files ###
 .DS_Store
 Thumbs.db
+
+# Frontend dependencies and Expo cache
+**/node_modules/
+**/.expo/
+

@@ -1,7 +1,8 @@
 import Constants from "expo-constants";
+import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { COMPARTMENT_LABELS, KNOWN_INGREDIENTS, UNIT_LABELS, emojiFor } from "../constants/fridge";
-import { Compartment, Freshness, Ingredient, IngredientUnit, NewIngredientInput } from "../types";
+import { Compartment, Freshness, Ingredient, IngredientUnit, NewIngredientInput, Recipe } from "../types";
 import { daysUntil } from "../utils/date";
 
 // ─────────────────────────────────────────────
@@ -15,9 +16,6 @@ import { daysUntil } from "../utils/date";
 //    자동 감지가 안 되므로 그때는 1)번처럼 주소를 직접 적어야 한다.
 
 const SERVER_PORT = 8080;
-
-/** 로그인 기능이 생기기 전까지 사용하는 개발용 회원 ID (서버가 시작할 때 1번 회원을 만든다) */
-const DEV_MEMBER_ID = "1";
 
 function resolveApiBaseUrl(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -69,9 +67,10 @@ const CONNECTION_HELP =
   `서버(${API_BASE_URL})에 연결할 수 없어요. 서버가 켜져 있는지, 폰과 PC가 같은 와이파이인지 확인해 주세요.`;
 
 type RequestOptions = {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   timeoutMs?: number;
+  authenticated?: boolean;
 };
 
 /** 서버가 보낸 에러 본문에서 메시지를 꺼낸다 (Spring 기본 설정이면 message가 비어 있을 수 있음) */
@@ -88,7 +87,7 @@ async function readServerMessage(res: Response): Promise<string | null> {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, timeoutMs = 10000 } = options;
+  const { method = "GET", body, timeoutMs = 10000, authenticated = true } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -98,7 +97,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       method,
       headers: {
         Accept: "application/json",
-        "X-Member-Id": DEV_MEMBER_ID,
+        ...(authenticated && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(memberId !== null ? { "X-Member-Id": String(memberId) } : {}),
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -123,6 +123,150 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export type Member = {
+  id: number;
+  email: string;
+  nickname: string;
+  allergies: string[];
+};
+
+type TokenResponse = {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+};
+
+type StoredSession = TokenResponse & { memberId: number };
+
+const SESSION_KEY = "capstone.auth.session";
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+let memberId: number | null = null;
+
+async function readStoredSession(): Promise<StoredSession | null> {
+  const stored = Platform.OS === "web"
+    ? typeof window !== "undefined" ? window.localStorage.getItem(SESSION_KEY) : null
+    : await SecureStore.getItemAsync(SESSION_KEY);
+  if (!stored) return null;
+
+  try {
+    const session = JSON.parse(stored) as StoredSession;
+    return session.accessToken && session.refreshToken && Number.isFinite(session.memberId) ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeStoredSession(session: StoredSession | null): Promise<void> {
+  if (Platform.OS === "web") {
+    if (typeof window === "undefined") return;
+    if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else window.localStorage.removeItem(SESSION_KEY);
+    return;
+  }
+  if (session) await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+  else await SecureStore.deleteItemAsync(SESSION_KEY);
+}
+
+async function loadCurrentMember(): Promise<Member> {
+  return request<Member>("/api/auth/me");
+}
+
+async function refreshSession(): Promise<Member> {
+  if (!refreshToken) throw new ApiError(401, "다시 로그인해 주세요.");
+  const refreshed = await request<TokenResponse>("/api/auth/refresh", {
+    method: "POST",
+    body: { refreshToken },
+    authenticated: false,
+  });
+  accessToken = refreshed.accessToken;
+  refreshToken = refreshed.refreshToken;
+  const member = await loadCurrentMember();
+  memberId = member.id;
+  await writeStoredSession({ ...refreshed, memberId: member.id });
+  return member;
+}
+
+async function establishSession(tokens: TokenResponse, remember: boolean): Promise<Member> {
+  accessToken = tokens.accessToken;
+  refreshToken = tokens.refreshToken;
+  try {
+    const member = await loadCurrentMember();
+    memberId = member.id;
+    await writeStoredSession(remember ? { ...tokens, memberId: member.id } : null);
+    return member;
+  } catch (error) {
+    accessToken = null;
+    refreshToken = null;
+    memberId = null;
+    throw error;
+  }
+}
+
+export async function signup(input: {
+  email: string;
+  password: string;
+  nickname: string;
+}, remember: boolean): Promise<Member> {
+  const tokens = await request<TokenResponse>("/api/auth/signup", {
+    method: "POST",
+    body: input,
+    authenticated: false,
+  });
+  return establishSession(tokens, remember);
+}
+
+export async function login(input: { email: string; password: string }, remember: boolean): Promise<Member> {
+  const tokens = await request<TokenResponse>("/api/auth/login", {
+    method: "POST",
+    body: input,
+    authenticated: false,
+  });
+  return establishSession(tokens, remember);
+}
+
+export async function restoreSession(): Promise<Member | null> {
+  const stored = await readStoredSession();
+  if (!stored) return null;
+  accessToken = stored.accessToken;
+  refreshToken = stored.refreshToken;
+  memberId = stored.memberId;
+  try {
+    return await loadCurrentMember();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      try {
+        return await refreshSession();
+      } catch (refreshError) {
+        if (refreshError instanceof ApiError && refreshError.status === 400) {
+          await logout();
+          return null;
+        }
+        throw refreshError;
+      }
+    }
+    throw error;
+  }
+}
+
+export async function logout(): Promise<void> {
+  const currentRefreshToken = refreshToken;
+  accessToken = null;
+  refreshToken = null;
+  memberId = null;
+  try {
+    if (currentRefreshToken) {
+      await request<void>("/api/auth/logout", {
+        method: "POST",
+        body: { refreshToken: currentRefreshToken },
+        authenticated: false,
+      });
+    }
+  } finally {
+    await writeStoredSession(null);
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -238,6 +382,153 @@ export async function addIngredient(input: NewIngredientInput): Promise<Ingredie
 /** 재료 삭제 */
 export async function deleteIngredient(id: number): Promise<void> {
   await request<void>(`/api/fridge/items/${id}`, { method: "DELETE" });
+}
+
+export type ShoppingChecklistItem = {
+  id: number;
+  ingredientName: string;
+  quantity: number | string;
+  unit: IngredientUnit;
+  purchased: boolean;
+  registered: boolean;
+};
+
+export type ShoppingChecklist = {
+  id: number;
+  status: string;
+  createdAt: string | number[];
+  items: ShoppingChecklistItem[];
+};
+
+export async function fetchShoppingChecklists(): Promise<ShoppingChecklist[]> {
+  return (await request<ShoppingChecklist[]>("/api/shopping-checklists")) ?? [];
+}
+
+export async function createShoppingChecklist(items: {
+  ingredientName: string;
+  quantity: number;
+  unit: IngredientUnit;
+}[]): Promise<ShoppingChecklist> {
+  return request<ShoppingChecklist>("/api/shopping-checklists", {
+    method: "POST",
+    body: { items },
+  });
+}
+
+export async function deleteShoppingChecklistItem(checklistId: number, itemId: number): Promise<void> {
+  await request<void>(`/api/shopping-checklists/${checklistId}/items/${itemId}`, { method: "DELETE" });
+}
+
+export async function clearActiveShoppingChecklists(): Promise<void> {
+  await request<void>("/api/shopping-checklists", { method: "DELETE" });
+}
+
+export async function setChecklistItemPurchased(
+  checklistId: number,
+  itemId: number,
+  purchased: boolean,
+): Promise<ShoppingChecklist> {
+  return request<ShoppingChecklist>(`/api/shopping-checklists/${checklistId}/items/${itemId}`, {
+    method: "PATCH",
+    body: { purchased },
+  });
+}
+
+export async function registerPurchasedItems(checklistId: number): Promise<{ registeredCount: number; skippedCount: number }> {
+  return request(`/api/shopping-checklists/${checklistId}/register`, { method: "POST" });
+}
+
+export type RecipeInput = {
+  title: string;
+  description: string;
+  image: string | null;
+  time: string;
+  calories: string;
+  tags: string[];
+  steps: string[];
+};
+
+export type RecipeResponse = Recipe & {
+  authorId: number;
+  authorNickname: string;
+  commentCount: number;
+  createdAt: string;
+};
+
+export type RecipeComment = {
+  id: number;
+  authorId: number;
+  authorNickname: string;
+  text: string;
+  createdAt: string;
+};
+
+export async function fetchRecipes(): Promise<RecipeResponse[]> {
+  return (await request<RecipeResponse[]>("/api/recipes")) ?? [];
+}
+
+export async function createRecipe(input: RecipeInput): Promise<RecipeResponse> {
+  return request<RecipeResponse>("/api/recipes", { method: "POST", body: input });
+}
+
+export async function updateRecipe(id: number, input: RecipeInput): Promise<RecipeResponse> {
+  return request<RecipeResponse>(`/api/recipes/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteRecipe(id: number): Promise<void> {
+  await request<void>(`/api/recipes/${id}`, { method: "DELETE" });
+}
+
+export async function fetchRecipeComments(recipeId: number): Promise<RecipeComment[]> {
+  return (await request<RecipeComment[]>(`/api/recipes/${recipeId}/comments`)) ?? [];
+}
+
+export async function createRecipeComment(recipeId: number, text: string): Promise<RecipeComment> {
+  return request<RecipeComment>(`/api/recipes/${recipeId}/comments`, { method: "POST", body: { text } });
+}
+
+export async function uploadRecipeImage(asset: {
+  uri: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  file?: Blob | null;
+}): Promise<string> {
+  const mimeType = asset.mimeType ?? "image/jpeg";
+  if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+    throw new ApiError(400, "JPEG, PNG 또는 WebP 이미지만 등록할 수 있어요.");
+  }
+  if (asset.fileSize != null && asset.fileSize > 10 * 1024 * 1024) {
+    throw new ApiError(413, "이미지는 10MB 이하로 등록해 주세요.");
+  }
+
+  const fileName = asset.fileName ?? `recipe-${Date.now()}.${mimeType.split("/")[1]}`;
+  const formData = new FormData();
+  if (Platform.OS === "web" && asset.file) {
+    formData.append("image", asset.file, fileName);
+  } else {
+    formData.append("image", { uri: asset.uri, name: fileName, type: mimeType } as unknown as Blob);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/recipes/images`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: formData,
+    });
+  } catch {
+    throw new ApiError(0, CONNECTION_HELP);
+  }
+  if (!response.ok) {
+    const message = await readServerMessage(response);
+    throw new ApiError(response.status, message ?? `이미지 업로드에 실패했어요. (HTTP ${response.status})`);
+  }
+  const result = await response.json() as { imageUrl: string };
+  return result.imageUrl;
 }
 
 // ─────────────────────────────────────────────
